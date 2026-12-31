@@ -17,6 +17,7 @@ control-plane sandbox features.
 - **Stops horizontal browser back/forward swipes** on coarse pointers by setting `overscroll-behavior-x: none` on the page viewport.
 - **Larger touch targets** for the small left-sidebar, right-sidebar, and sidebar-collapse buttons: the invisible hit area is 44×44px while the visible 28×28px control stays unchanged.
 - **Multi-line composer input on touch-first devices**: when the primary pointer is coarse (`pointer: coarse`), plain Enter in the message composer inserts a line break instead of sending, so multi-line prompts work with an on-screen keyboard; the Send button still sends. Shift+Enter, Ctrl/Cmd+Enter, IME composition, and open `/` or `@` suggestion menus keep their stock behavior. Mouse-first desktops keep Enter-to-send.
+- **Reliable multi-line paste on touch devices**: pasting plain text with line breaks inserts them through Lexical's raw-text path instead of one text node, so every pasted line survives when the caret is inside existing text. On WebKit (iPhone, iPad, and Safari) the plugin also rereads the clipboard for multi-item plain text and rich clipboard payloads whose paste-event flavors only expose the first line. File and image pastes still go through DSH's own attachment intake.
 
 The swipe gestures only listen to touch events and only act when the app frame is narrower than DSH's 1024px sidebar auto-collapse breakpoint, so desktop layouts and wide iPad layouts with the persistent sidebar keep their panel behavior. Enter-to-newline only applies to primary coarse-pointer devices.
 
@@ -36,7 +37,7 @@ Install straight from this Git repository:
 ```sh
 dsh plugin --profile web add github:zhming0/dsh-mobile
 # Or a pinned release:
-dsh plugin --profile web add 'github:zhming0/dsh-mobile#v0.5.0'
+dsh plugin --profile web add 'github:zhming0/dsh-mobile#v0.6.0'
 ```
 
 The Web Plugins page also accepts the same Git spec when it installs an
@@ -68,6 +69,7 @@ CI runs the same checks.
 
 - The page side-panel state comes from the layout frame's `data-sidebar-collapsed` attribute (found through `data-shell-overlay`, with `data-sidebar-drawer` as a fallback) plus the public `ctx.layout` and `ctx.sidebarRight` services. The Session panel has no public toggle service yet, so its header toggle (`[data-session-panel-toggle]`, `aria-expanded`, `aria-disabled`) and `[data-session-panel]` are used. A future DSH release that renames those attributes or changes the services needs a plugin update; the `engines.dsh` range keeps an untested DSH release from selecting it.
 - Enter-to-newline relies on the composer's `[data-composer-input]`, `[data-composer-card]`, `[data-trigger-menu]`, and `data-composer-composing` DOM markers, and on DSH treating Shift+Enter as a line break. A future DSH release that changes them needs a plugin update.
+- Multi-line paste handling uses Lexical's root-element editor binding (`__lexicalEditor`), its `_selection` object, and `insertRawText`; the WebKit path also uses `navigator.clipboard.read()`. A future DSH or Lexical change to those internals needs a plugin update.
 - The gesture toggles panels after the finger lifts; it does not drag the drawer interactively.
 - On a phone browser, an edge swipe can still be claimed by the operating system's own back gesture. Swipes that start away from the screen edge work; adding the page to the home screen as a standalone app avoids the browser gesture.
 - Mobile settings navigation, terminal modifier keys, and other touch-target sizes are not changed by this package.

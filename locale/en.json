@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Mobile gestures",
-    "description": "Swipe between the sidebar and the Session panel, insert newlines with Enter in the composer, and stop horizontal browser back swipes on touch devices."
+    "description": "Swipe between the sidebar and the Session panel, insert newlines with Enter, preserve multi-line pastes, and stop horizontal browser back swipes on touch devices."
   }
 }

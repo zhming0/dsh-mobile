@@ -26,6 +26,10 @@
  * on-screen keyboard; Send still sends. IME composition, open trigger menus,
  * and modifier combinations keep their stock behavior.
  *
+ * Composer paste on touch-first devices writes through Lexical's raw-text
+ * path so multi-line pastes keep every line when inserted into an existing
+ * draft. On WebKit the paste also rereads multi-item plain-text clipboards.
+ *
  * Touch handling is arranged for old tablets: touchstart only does cheap
  * checks, the non-passive move listener exists only while a candidate touch
  * is down and is dropped as soon as the touch turns out to be a vertical
@@ -91,6 +95,7 @@ window.__ModuleLoader__.load({
     // Match the composer keymap's own post-composition window so we never
     // skip an Enter that DSH would treat as a send.
     const COMPOSITION_GRACE_MS = 10;
+    const REFERENCE_PLACEHOLDER_RE = /[\uE100-\uE11D\uFFFC]/gu;
 
     /** Inject the shared stylesheet; callers remove the returned element. */
     function installStyles() {
@@ -333,6 +338,12 @@ window.__ModuleLoader__.load({
         && window.matchMedia("(pointer: coarse)").matches;
     }
 
+    function isTouchInputDevice() {
+      if (isTouchFirstDevice()) return true;
+      if (!isWebKitClipboard()) return false;
+      return (window.navigator?.maxTouchPoints ?? 0) > 0;
+    }
+
     /**
      * Make a plain Enter look like Shift+Enter to DSH's composer keymap and
      * Lexical, which both already route Shift+Enter to a line break. The
@@ -359,6 +370,111 @@ window.__ModuleLoader__.load({
         }));
       } catch {
         // Unsupported InputEvent: the prevented Enter remains a no-op.
+      }
+    }
+
+    function composerEditor(root) {
+      const editor = root.__lexicalEditor;
+      if (editor === undefined || editor === null) return null;
+      if (typeof editor.getEditorState !== "function") return null;
+      if (typeof editor.update !== "function") return null;
+      return editor;
+    }
+
+    function hasRangeSelection(editor) {
+      const state = editor.getEditorState();
+      const selection = state === null || state === undefined
+        ? null
+        : state._selection;
+      return selection !== null
+        && selection !== undefined
+        && selection.anchor !== null
+        && selection.anchor !== undefined;
+    }
+
+    function normalizePastedText(text) {
+      return text
+        .replace(REFERENCE_PLACEHOLDER_RE, "")
+        .replace(/\r\n?/g, "\n");
+    }
+
+    function insertComposerText(root, text) {
+      const clean = normalizePastedText(text);
+      if (clean === "") return false;
+      const editor = composerEditor(root);
+      if (editor === null || !hasRangeSelection(editor)) return false;
+      // Lexical's stored selection can lag the DOM after a tap or caret move.
+      root.ownerDocument.dispatchEvent(new Event("selectionchange"));
+      editor.update(() => {
+        const state = editor.getEditorState();
+        const selection = state === null || state === undefined
+          ? null
+          : state._selection;
+        if (selection === null || selection === undefined) return;
+        if (typeof selection.insertRawText === "function") {
+          selection.insertRawText(clean);
+        } else if (typeof selection.insertText === "function") {
+          selection.insertText(clean);
+        }
+      }, { discrete: true, tag: "paste" });
+      return true;
+    }
+
+    function clipboardHasFiles(transfer) {
+      if (transfer === null || transfer === undefined) return false;
+      const files = transfer.files;
+      if (files !== undefined && files !== null && files.length > 0) return true;
+      const items = transfer.items;
+      if (items === undefined || items === null) return false;
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        if (item !== undefined && item.kind === "file") return true;
+      }
+      return false;
+    }
+
+    function isWebKitClipboard() {
+      const navigator = window.navigator;
+      if (navigator === undefined || navigator === null) return false;
+      const userAgent = typeof navigator.userAgent === "string"
+        ? navigator.userAgent
+        : "";
+      const ios = /iPhone|iPad|iPod/.test(userAgent)
+        || (/Macintosh/.test(userAgent)
+          && (navigator.maxTouchPoints ?? 0) > 1);
+      return /AppleWebKit\//.test(userAgent)
+        && (ios || navigator.vendor === "Apple Computer, Inc.")
+        && !/(?:Chrome|Chromium|Edg|OPR|Firefox)\//.test(userAgent);
+    }
+
+    function joinClipboardTextItems(items) {
+      return items.map((item, index) => {
+        let text = item.replace(/\r\n?/g, "\n");
+        if (index > 0) text = text.replace(/^\n+/, "");
+        if (index < items.length - 1) text = text.replace(/\n+$/, "");
+        return text;
+      }).join("\n");
+    }
+
+    function readWebKitClipboardText() {
+      const clipboard = window.navigator?.clipboard;
+      if (clipboard === undefined || clipboard === null
+        || typeof clipboard.read !== "function") return null;
+      try {
+        return clipboard.read().then(async (items) => {
+          if (!Array.isArray(items)) return "";
+          const texts = [];
+          for (const item of items) {
+            if (item === null || item === undefined) continue;
+            const types = item.types ?? [];
+            if (!types.includes("text/plain")) continue;
+            const blob = await item.getType("text/plain");
+            texts.push(await blob.text());
+          }
+          return texts.length === 0 ? "" : joinClipboardTextItems(texts);
+        }).catch(() => "");
+      } catch {
+        return null;
       }
     }
 
@@ -419,6 +535,59 @@ window.__ModuleLoader__.load({
         const card = root.closest("[data-composer-card]");
         if (card !== null && card.querySelector(COMPOSER_MENU_SELECTOR) !== null) return;
         turnEnterIntoLineBreak(event, root);
+      }
+
+      function onPaste(event) {
+        if (!isTouchInputDevice()) return;
+        const transfer = event.clipboardData ?? null;
+        if (transfer === null || clipboardHasFiles(transfer)) return;
+        const root = composerRoot(event.target);
+        if (root === null) return;
+        const editor = composerEditor(root);
+        if (editor === null || !hasRangeSelection(editor)) return;
+        const syncText = transfer.getData("text/plain") ?? "";
+        if (!isWebKitClipboard()) {
+          if (!/[\r\n]/.test(syncText)) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          insertComposerText(root, syncText);
+          return;
+        }
+        const reading = readWebKitClipboardText();
+        if (reading === null && syncText === "") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (reading === null) {
+          insertComposerText(root, syncText);
+          return;
+        }
+        reading.then((clipboardText) => {
+          if (!root.isConnected || composerRoot(root) !== root) return;
+          const text = clipboardText !== "" ? clipboardText : syncText;
+          if (text !== "") insertComposerText(root, text);
+        });
+      }
+
+      function onBeforeInput(event) {
+        if (event.isComposing || !event.cancelable) return;
+        if (event.inputType !== "insertText"
+          && event.inputType !== "insertFromPaste"
+          && event.inputType !== "insertFromPasteAsQuotation") return;
+        if (!isTouchInputDevice()) return;
+        let text = event.data ?? "";
+        if (event.inputType !== "insertText") {
+          const transfer = event.dataTransfer ?? null;
+          if (clipboardHasFiles(transfer)) return;
+          text = transfer?.getData?.("text/plain") ?? text;
+        }
+        if (!/[\r\n]/.test(text)) return;
+        const root = composerRoot(event.target);
+        if (root === null) return;
+        const editor = composerEditor(root);
+        if (editor === null || !hasRangeSelection(editor)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        insertComposerText(root, text);
       }
 
       function attachMove() {
@@ -569,6 +738,8 @@ window.__ModuleLoader__.load({
         passive: true,
       });
       document.addEventListener("keydown", onKeyDown, true);
+      document.addEventListener("paste", onPaste, true);
+      document.addEventListener("beforeinput", onBeforeInput, true);
       document.addEventListener("compositionstart", onCompositionStart, true);
       document.addEventListener("compositionend", onCompositionEnd, true);
       document.addEventListener("touchstart", onTouchStart, {
@@ -588,6 +759,8 @@ window.__ModuleLoader__.load({
       return () => {
         document.removeEventListener("pointerdown", onPointerDown, true);
         document.removeEventListener("keydown", onKeyDown, true);
+        document.removeEventListener("paste", onPaste, true);
+        document.removeEventListener("beforeinput", onBeforeInput, true);
         document.removeEventListener("compositionstart", onCompositionStart, true);
         document.removeEventListener("compositionend", onCompositionEnd, true);
         document.removeEventListener("touchstart", onTouchStart, true);
