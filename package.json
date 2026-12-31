@@ -1,0 +1,46 @@
+{
+  "name": "@zhming0/dsh-mobile",
+  "version": "0.5.0",
+  "description": "Mobile touch and input improvements for the DSH Web client: swipe between the left sidebar, the Session panel, and the right sidebar, insert newlines with Enter on touch keyboards, and stop horizontal browser back swipes.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "locale/*.json"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --test",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.4.0-rc.1 <0.5.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhming0/dsh-mobile.git"
+  },
+  "homepage": "https://github.com/zhming0/dsh-mobile#readme",
+  "bugs": {
+    "url": "https://github.com/zhming0/dsh-mobile/issues"
+  }
+}

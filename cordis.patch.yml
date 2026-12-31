@@ -1,0 +1,6 @@
+# The mobile bundle: one inert host row mounts the browser half that adds
+# touch gestures and hit areas. Disable this row (or the bundle) to turn the
+# behavior off; nothing else in the profile changes.
+- insert:
+    - id: mobile-gestures
+      name: '@zhming0/dsh-mobile'
